@@ -2,7 +2,15 @@
 
 把「两个容器跑起来」变成「说得清每一层为什么这么配」——nginx + Flask 的最小服务栈，从铺骨架、立基线、破坏、到定位，每一步都留了实测输出与判据。
 
-主仓库 [linux-troubleshooting-notes](https://github.com/kisden/linux-troubleshooting-notes) 解决的是**单机层面**的排障（磁盘、systemd、权限、网络协议、资源调度）。这个仓库往上一层：**组件之间的接缝**。单机上每个组件都正常，拼在一起仍然不通，原因几乎总在跨组件的约定上——`upstream` 的名字必须等于 compose 的服务名、`include` 的位置决定指令上下文、`expose` 与 `ports` 是两套机制、TCP 对端地址不会自动变成 HTTP 头。
+这是 [linux-troubleshooting-notes](https://github.com/kisden/linux-troubleshooting-notes) 的 **W2 支线**（分支 `w2-service-stack`），与主线的区别在层次：
+
+| | 主线 `main` | 本分支 `w2-service-stack` |
+|---|---|---|
+| 关注点 | **单机内部**：磁盘、systemd、权限、网络协议、资源调度 | **组件之间的接缝**：compose、nginx、容器网络、代理头 |
+| 典型问题 | 磁盘满了、服务起不来、403、DNS 走错存根 | 名字解析不了、配置层级错、端口没发布、真实 IP 丢了 |
+| 判据基础 | `/proc`、`dmesg`、`journalctl`、`ss` | `nginx -T`、`compose ps`、`docker inspect` |
+
+单机上每个组件都正常，拼在一起仍然不通，原因几乎总在跨组件的约定上——`upstream` 的名字必须等于 compose 的服务名、`include` 的位置决定指令上下文、`expose` 与 `ports` 是两套机制、TCP 对端地址不会自动变成 HTTP 头。
 
 > 核心方法论：**先建基线，再用单一变量破坏，最后逐项对照基线定位**。没有「正常」的样本，就没有「异常」的判断。
 
@@ -29,13 +37,13 @@
 | 日志没有 rt/urt | 页面 200、一切正常 | 删掉重复格式后 `access_log` 回落到内置 `main`，可观测性一起被删了 |
 | 外部访问被拒 | 本机 200、浏览器 refused | 80 端口绑到了 `127.0.0.1`，DNAT 只对回环生效 |
 
-第三行是这个仓库最想讲的一件事：**故障消失不等于基线完整**。它不报错、不告警，只会在三周后排查 504 时让你发现「日志里没有 urt」。
+第三行是这条支线最想讲的一件事：**故障消失不等于基线完整**。它不报错、不告警，只会在三周后排查 504 时让你发现「日志里没有 urt」。
 
 ## 🗂 目录结构
 
 ```text
-service-stack-notes/
-├── README.md                        # 项目总览（本文件）
+w2-service-stack 分支
+├── README.md                        # 本分支总览（本文件）
 ├── LICENSE                          # MIT
 ├── .gitattributes                   # 统一 LF，避免 .sh 带 CRLF 后报 bad interpreter
 ├── .gitignore                       # 排除缓存、运行产物、基线快照
@@ -53,12 +61,17 @@ service-stack-notes/
 
 ## 🚀 快速开始
 
-本仓库的脚本针对「nginx 作网关 + 一个后端服务」的 compose 栈，默认容器名 `w2-nginx` / `w2-app`，全部参数可用选项覆盖。
+本分支的脚本针对「nginx 作网关 + 一个后端服务」的 compose 栈，默认容器名 `w2-nginx` / `w2-app`，全部参数可用选项覆盖。
 
 ```bash
-git clone https://github.com/kisden/service-stack-notes.git
-cd service-stack-notes
+# 拉取支线（与 main 无共同祖先，是独立历史）
+git clone -b w2-service-stack https://github.com/kisden/linux-troubleshooting-notes.git
+cd linux-troubleshooting-notes
 chmod +x scripts/*.sh
+
+# 已经在本地克隆过主仓库的，直接切过去
+git fetch origin w2-service-stack
+git switch w2-service-stack
 
 # 1. 先存一份基线（正常态时跑）
 sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
@@ -127,6 +140,6 @@ sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
 
 ## 📄 许可
 
-本仓库采用 [MIT License](./LICENSE) 发布：笔记与脚本可自由用于学习、教学与生产排障，保留版权声明即可；因直接照搬脚本产生的任何后果，作者不承担责任——排障命令请先在隔离环境验证。
+本分支采用 [MIT License](./LICENSE) 发布：笔记与脚本可自由用于学习、教学与生产排障，保留版权声明即可；因直接照搬脚本产生的任何后果，作者不承担责任——排障命令请先在隔离环境验证。
 
-仓库内所有命令、输出与截图均来自本人实验环境实测，不含任何真实生产系统地址、账号或凭据。
+分支内所有命令、输出与截图均来自本人实验环境实测，不含任何真实生产系统地址、账号或凭据。
