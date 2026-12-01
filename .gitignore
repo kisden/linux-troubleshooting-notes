@@ -1,0 +1,38 @@
+# ---- 操作系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 编辑器与 IDE ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ---- 脚本运行产物 ----
+*.log
+*.tmp
+/tmp/
+*.bak
+*.bak.*
+
+# ---- 基线快照（可能带主机名与内网地址，不入库）----
+baseline-*/
+*.env.baseline
+
+# ---- 文档原稿（报告、手册等，不随仓库发布）----
+*.docx
+*.doc
+~$*.docx
+*.pdf
+!docs/*.pdf
+
+# ---- 本地编排覆盖文件 ----
+docker-compose.override.yml
