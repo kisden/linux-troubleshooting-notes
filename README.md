@@ -19,12 +19,13 @@
 | 分册 | 主题 | 覆盖的故障类型 | 状态 |
 |---|---|---|---|
 | 分册一 | 最小可跑链路 | 镜像拉取失败（DNS）、容器重启循环（配置语义冲突）、日志字段丢失、监听边界收窄 | ✅ 已完成 |
-| 分册二 | 四个破坏实验 | 计划中 | ⏳ |
+| 分册二 | 四个破坏实验 | upstream 端口错（502/111）、upstream 名字错（Restarting/emerg）、后端慢（504/110）、网关只绑 loopback、后端只绑 loopback | ✅ 已完成 |
 | 分册三 | 依赖与就绪顺序 | 计划中 | ⏳ |
 | 分册四 | HTTPS 与日志轮转 | 计划中 | ⏳ |
 | 分册五 | 盲重建与验收 | 计划中 | ⏳ |
 
-[👉 阅读分册一：最小可跑链路](./handbook/01-最小可跑链路.md)
+- [👉 阅读分册一：最小可跑链路](./handbook/01-最小可跑链路.md)
+- [👉 阅读分册二：四个破坏实验](./handbook/02-四个破坏实验.md)
 
 ## 🧭 分册一覆盖了什么
 
@@ -39,6 +40,24 @@
 
 第三行是这条支线最想讲的一件事：**故障消失不等于基线完整**。它不报错、不告警，只会在三周后排查 504 时让你发现「日志里没有 urt」。
 
+## 🧭 分册二覆盖了什么
+
+一条已经能跑的链路，被故意打断五次。五个实验里有三个都表现为「页面打不开」，全册的难度不在敲命令，在于把它们区分开：
+
+| 破坏 | 表面现象 | 真正原因 | 决定性证据 |
+|---|---|---|---|
+| upstream 端口 5000→5001 | 502 | 配置端口与监听端口不一致 | `connect() failed (111: Connection refused)` |
+| upstream 名字 app→appp | 页面打不开 | nginx 启动时解析 upstream 失败，直接退出 | `docker logs` 的 `[emerg] host not found` |
+| 后端 sleep(10)，网关超时 5s | 504 | 连接建立了，响应没在 5s 内回来 | 网关 5.015s vs 直连 10.01s |
+| 80 只绑 127.0.0.1 | 宿主不通、本机 200 | 映射收窄到回环 | 三层端口视图 |
+| 后端只绑 127.0.0.1 | 502，容器内却 200 | 只在 loopback 监听，eth0 无 socket | `ss` 显示 `127.0.0.1:5000` |
+
+三点比「五个故障」更值得记：
+
+1. **同一个 upstream 地址，两种写法两种现象**：端口错是 502（容器活着），名字错是容器起不来（配置解析阶段退出）。区别只在一个字符，分层却差了整整一层。
+2. **`reload` 的失败是静默的**：用 `nginx -s reload` 加载坏配置，退出码 0、页面照常 200，只有 error.log 多一行 `[emerg]`——跑的还是旧配置。这条比故障本身更危险。
+3. **实测推翻了「`docker port` 会滞后」的说法**：`up -d` 重建容器后三层同步变化。会制造不一致的不是延迟，而是「容器没重建」或「内核里的 socket 属于别的进程」。
+
 ## 🗂 目录结构
 
 ```text
@@ -48,15 +67,21 @@ w2-service-stack 分支
 ├── .gitattributes                   # 统一 LF，避免 .sh 带 CRLF 后报 bad interpreter
 ├── .gitignore                       # 排除缓存、运行产物、基线快照
 ├── handbook/
-│   └── 01-最小可跑链路.md            # 分册一：环境基线 + 四类故障 + 判据 + 五个脚本
+│   ├── 01-最小可跑链路.md            # 分册一：环境基线 + 四类故障 + 判据 + 五个脚本
+│   └── 02-四个破坏实验.md            # 分册二：五个破坏实验 + 四层分流 + 四个脚本
 ├── scripts/
 │   ├── stack-check.sh               # 五维健康检查，支持基线保存与漂移比对
 │   ├── nginx-config-audit.sh        # 静态审计：同名 log_format / 引用 / include 层级 / 上下文
 │   ├── nginx-timing-log-fix.sh      # 修冲突并把 rt/urt 补回来，语法不过自动回滚
 │   ├── header-passthrough-trace.sh  # 三路取证：页面值 / 生效配置 / 挂载文件
-│   └── port-exposure-map.sh         # 暴露面地图：谁发布了端口、绑在哪、是否绕过网关
+│   ├── port-exposure-map.sh         # 暴露面地图：谁发布了端口、绑在哪、是否绕过网关
+│   ├── stack-break-lab.sh           # 破坏实验编排器：inject / status / restore，自带备份与复验
+│   ├── container-probe.sh           # 镜像没有 ss/netstat 时的监听取证（/proc + socket 探测）
+│   ├── port-view-compare.sh         # 三层端口视图：compose / docker / 内核并排对照
+│   └── gateway-triage.sh            # 状态码 + 容器状态 → 定层，退出码即层号
 └── images/
-    └── 01-*.png                     # 7 张实测截图（基线 / DNS / 启动 / 监听边界）
+    ├── 01-*.png                     # 7 张实测截图（基线 / DNS / 启动 / 监听边界）
+    └── 02-*.png                     # 8 张实测截图（111 / 110 / 三层端口 / 双 200-502）
 ```
 
 ## 🚀 快速开始
@@ -91,9 +116,24 @@ sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
 
 # 6. 查暴露面：有没有服务绕过网关
 ./scripts/port-exposure-map.sh -p w2-stack -g nginx
+
+# 7. 破坏实验：列出 / 注入 / 看现场 / 一键恢复
+./scripts/stack-break-lab.sh list
+./scripts/stack-break-lab.sh inject 1
+./scripts/stack-break-lab.sh status
+./scripts/stack-break-lab.sh restore
+
+# 8. 镜像里没有 ss，仍要拿到监听地址（/proc/net/tcp 或 socket 探测兜底）
+./scripts/container-probe.sh -c w2-app 5000
+
+# 9. 端口到底绑在哪：compose / docker / 内核三层对照
+./scripts/port-view-compare.sh -p 80 -c w2-nginx
+
+# 10. 手头只有一个状态码，先定层再动手
+./scripts/gateway-triage.sh
 ```
 
-## 🔍 六个必须背下来的判据
+## 🔍 八个必须背下来的判据
 
 | 判据 | 具体值 | 用来判断什么 |
 |---|---|---|
@@ -103,8 +143,10 @@ sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
 | 真实 IP 是否透传 | 页面 X-Real-IP 显示 `192.168.153.1` | 显示 `172.x` 说明头没传或配置没挂载 |
 | 后端有没有收到 | 日志 `urt` 有值 | 有值 = 后端回了；`-` = 没等到 |
 | 服务是否真在听 | `ss -lntp` 的监听地址 | `0.0.0.0` 还是 `127.0.0.1`，这是命名空间边界线 |
+| 502 还是 504 | 502 查 `ss`，504 量耗时 | 前者是连接没建立（111），后者是响应没回来（110） |
+| reload 是否真生效 | `nginx -T \| grep` 能找到刚写的行 | 失败是静默的：退出码 0、老配置继续跑 |
 
-## 🧠 十条排障原则
+## 🧠 十二条排障原则
 
 1. **基线先行**：没有「正常」的样本，就没有「异常」的判断。
 2. **单一变量**：一次只改一处，改完立刻复验。
@@ -116,6 +158,8 @@ sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
 8. **IP 通 ≠ 域名可解析**：ICMP、DNS、TCP 三层分开测。
 9. **两套 DNS**：宿主机与容器（127.0.0.11）各自独立，别用一套去验另一套。
 10. **端口暴露面就是攻击面**：加 `ports` 之前先问「这个服务需要绕过网关吗」。
+11. **先定层，再取证**：一个状态码 + 一个容器状态就能把范围压到四层之一，没定层就敲命令等于大海捞针。
+12. **容器内自测通过 ≠ 链路通**：验收必须从调用方发起，`localhost` 只是容器自己的 loopback。
 
 ## 🖥 实验环境
 
@@ -133,10 +177,11 @@ sudo ./scripts/stack-check.sh --save /var/lib/baseline/stack.env
 
 ## 📜 脚本约定
 
-- 纯 bash，不依赖 jq / python，退出码统一为 `0 通过 / 1 告警 / 2 故障`；
+- 纯 bash，不依赖 jq / python，退出码统一为 `0 通过 / 1 告警 / 2 故障`；分流类脚本（`gateway-triage.sh`）的退出码直接对应层号，便于接巡检；
 - 每个脚本都带 `-h`，参数可用环境变量或选项覆盖，便于接入 CI 与巡检；
-- 涉及写配置的脚本（`nginx-timing-log-fix.sh`）一律先备份、语法不过自动回滚；
-- 检查类脚本输出固定检查项，便于 `diff` 两次运行结果。
+- 涉及写配置的脚本（`nginx-timing-log-fix.sh`、`stack-break-lab.sh`）一律先备份、语法不过自动回滚或提示；
+- 检查类脚本输出固定检查项，便于 `diff` 两次运行结果；
+- `container-probe.sh` 用 POSIX sh 编写，可直接在 slim/alpine 镜像里执行（那里通常没有 bash）。
 
 ## 📄 许可
 
